@@ -1,79 +1,88 @@
-"""Claude account usage from the undocumented OAuth endpoint.
+"""Claude usage for the Personal and Work accounts, read from Home Assistant.
 
-See project_briefing_claude_usage memory for the API shape and rate-limit caveat
-(don't poll faster than 300s — backoff is ~24h and locks /usage in Claude Code too).
+A script on each PC (C:\\Scripts\\claude-usage.ps1) reports its account's numbers to
+Home Assistant every 5 minutes. The briefing only reads those helpers, so it needs
+no Claude sign-in of its own.
 """
 
 from __future__ import annotations
 
 import json
-import logging
+import urllib.error
 import urllib.request
 from datetime import datetime
 
-from briefing.anthropic_auth import get_access_token
-from briefing.config import ANTHROPIC_API_BETA_HEADER, ANTHROPIC_USAGE_URL, TIMEZONE
+from briefing.config import HA_TOKEN_FILE, HA_URL, TIMEZONE
 from briefing.sources import SectionResult
 
-log = logging.getLogger(__name__)
+ACCOUNTS = (("personal", "Personal"), ("work", "Work"))
+STALE_SECONDS = 900
 
 
 def fetch() -> SectionResult:
-    token = get_access_token()
-    req = urllib.request.Request(
-        ANTHROPIC_USAGE_URL,
-        headers={
-            "Authorization": f"Bearer {token}",
-            "anthropic-beta": ANTHROPIC_API_BETA_HEADER,
-        },
-    )
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        raw = json.loads(resp.read())
-
-    return {"status": "ready", **_parse(raw)}
+    token = ""
+    if HA_TOKEN_FILE.exists():
+        # utf-8-sig: Windows tools may save the file with a BOM.
+        token = HA_TOKEN_FILE.read_text(encoding="utf-8-sig").strip()
+    if not token:
+        raise RuntimeError(
+            f"no Home Assistant token. Save one as {HA_TOKEN_FILE.name} in the briefing's secrets folder"
+        )
+    now = datetime.now(TIMEZONE)
+    return {"status": "ready", "accounts": [_account(key, label, token, now) for key, label in ACCOUNTS]}
 
 
-def _parse(raw: dict) -> dict:
-    """Convert the API response into a flat dict the template can render directly."""
-    out: dict = {}
-
-    five_hour = raw.get("five_hour") or {}
-    out["session_pct"] = five_hour.get("utilization")
-    out["session_resets"] = _fmt_reset(five_hour.get("resets_at"))
-
-    seven_day = raw.get("seven_day") or {}
-    out["week_pct"] = seven_day.get("utilization")
-    out["week_resets"] = _fmt_reset(seven_day.get("resets_at"))
-
-    seven_day_sonnet = raw.get("seven_day_sonnet") or {}
-    out["week_sonnet_pct"] = seven_day_sonnet.get("utilization")
-    out["week_sonnet_resets"] = _fmt_reset(seven_day_sonnet.get("resets_at"))
-
-    extra = raw.get("extra_usage") or {}
-    out["extra_enabled"] = bool(extra.get("is_enabled"))
-    if out["extra_enabled"]:
-        out["extra_pct"] = extra.get("utilization")
-        used = extra.get("used_credits")
-        limit = extra.get("monthly_limit")
-        # The API returns credits in cents.
-        out["extra_used_dollars"] = used / 100 if used is not None else None
-        out["extra_limit_dollars"] = limit / 100 if limit is not None else None
-
+def _account(key: str, label: str, token: str, now: datetime) -> dict:
+    updated = _timestamp(f"input_datetime.claude_{key}_updated", token)
+    out = {"label": label, "stale_since": None}
+    if updated is None or now.timestamp() - updated > STALE_SECONDS:
+        out["stale_since"] = _fmt_time(updated, now) or "never"
+    for field, name in (("session", "5h"), ("week", "weekly")):
+        pct = _number(f"input_number.claude_{key}_{name}_usage", token)
+        resets = _timestamp(f"input_datetime.claude_{key}_{name}_reset", token)
+        if resets is not None and resets <= now.timestamp():
+            # That window is over; a new one only starts with the next message.
+            pct, resets = 0.0, None
+        out[f"{field}_pct"] = pct
+        out[f"{field}_resets"] = _fmt_time(resets, now)
     return out
 
 
-def _fmt_reset(iso: str | None) -> str | None:
-    """Render an ISO-8601 reset time as a short local-time string like 'today 11pm'."""
-    if not iso:
-        return None
+def _state(entity_id: str, token: str) -> dict:
+    req = urllib.request.Request(
+        f"{HA_URL}/api/states/{entity_id}", headers={"Authorization": f"Bearer {token}"}
+    )
     try:
-        dt = datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(TIMEZONE)
-    except ValueError:
-        return iso
-    now = datetime.now(TIMEZONE)
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return json.loads(resp.read())
+    except urllib.error.HTTPError as exc:
+        if exc.code == 401:
+            raise RuntimeError(
+                f"Home Assistant rejected the token in {HA_TOKEN_FILE.name}. Create a new one in Home Assistant"
+            ) from exc
+        if exc.code == 404:
+            raise RuntimeError(f"Home Assistant has no {entity_id}") from exc
+        raise
+
+
+def _number(entity_id: str, token: str) -> float | None:
+    try:
+        return float(_state(entity_id, token)["state"])
+    except ValueError:  # "unknown" / "unavailable"
+        return None
+
+
+def _timestamp(entity_id: str, token: str) -> float | None:
+    return _state(entity_id, token)["attributes"].get("timestamp")
+
+
+def _fmt_time(ts: float | None, now: datetime) -> str | None:
+    """Render a Unix time as a short local-time string like 'today 11:00 pm'."""
+    if ts is None:
+        return None
+    dt = datetime.fromtimestamp(ts, TIMEZONE)
     time_str = dt.strftime("%I:%M %p").lstrip("0").lower()
-    if dt.date() == now.date():
-        return f"today {time_str}"
-    if (dt.date() - now.date()).days == 1:
-        return f"tomorrow {time_str}"
+    day = {-1: "yesterday", 0: "today", 1: "tomorrow"}.get((dt.date() - now.date()).days)
+    if day:
+        return f"{day} {time_str}"
     return dt.strftime("%a %b %d, ").replace(" 0", " ") + time_str

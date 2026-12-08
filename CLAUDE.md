@@ -31,7 +31,6 @@ briefing/                  Python package (the actual code)
   run.py                   Entry point: python -m briefing.run [--date YYYY-MM-DD]
   config.py                Env vars, paths, OAuth constants, calendar inclusion list
   secrets.py               Google OAuth credentials load/save
-  anthropic_auth.py        Anthropic OAuth tokens (load + auto-refresh)
   etsy_auth.py             Etsy OAuth tokens (load + auto-refresh)
   llm.py                   OpenAI SDK wrapper pointed at the local LiteLLM proxy
   render.py                Jinja2 HTML renderer
@@ -39,7 +38,7 @@ briefing/                  Python package (the actual code)
   sources/                 One module per data source, each exposes fetch() -> SectionResult
     calendar.py            Full
     email.py               Full (LLM triage)
-    claude_usage.py        Full
+    claude_usage.py        Full (Personal + Work, read from Home Assistant)
     etsy.py                Full
     news.py                v1: 3 of 7 subsections via RSS; 4 sub-stubs
   templates/
@@ -52,7 +51,6 @@ tests/                     pytest — link sanitizing + CSP (pip install -e ".[d
 
 scripts/
   bootstrap_google_oauth.py     One-time browser auth
-  bootstrap_anthropic_oauth.py  One-time browser auth (PKCE)
   bootstrap_etsy_oauth.py       One-time browser auth (PKCE)
 
 Dockerfile                 python:3.12-slim base
@@ -67,16 +65,16 @@ Each `fetch()` returns a dict with a `status` field: `"ready"` | `"stub"` | `"er
 
 After gathering: `render.render(sections, today)` produces `(subject, html)` — the subject is embedded in the HTML `<title>` and otherwise unused. The HTML is written to the archive path (`/YYYY/MM/DD.html`), copied to `/today.html`, and `render.render_index()` walks the briefings dir to regenerate `/index.html`. `/robots.txt` is also rewritten each run (idempotent). The nginx container serves the whole directory at `briefing.schmitzplex.com`.
 
-## OAuth: three bootstraps, one pattern
+## OAuth: two bootstraps, one pattern
 
-All three (Google, Anthropic, Etsy) follow the same model:
+Both (Google, Etsy) follow the same model:
 - One-time script run from a desktop with a browser
 - Browser opens, user authorizes, code (or full redirect URL) gets pasted back into the script
 - Tokens written to `SECRETS_DIR` (default `/app/secrets` in container; override `BRIEFING_SECRETS_DIR` for local dev)
 - Refresh tokens **rotate** on every refresh; the source's auth module writes the rotated tokens back to disk
 - The briefing job needs `secrets/` mounted **read-write** because of this rotation
 
-Anthropic uses the public client_id from the `trickv/hass-claude-usage` HA integration. Etsy and Google need user-registered OAuth apps (their client_id / keystring becomes runtime env: `ETSY_CLIENT_ID`; Google's `client_secret.json` lives in `secrets/`).
+Etsy and Google need user-registered OAuth apps (their client_id / keystring becomes runtime env: `ETSY_CLIENT_ID`; Google's `client_secret.json` lives in `secrets/`).
 
 **Google scopes are read-only**: `calendar.readonly` (for today's events) and `gmail.readonly` (for the Important Emails section's inbox triage). The job has no send/modify authority on the Google account. If the Gmail API is not enabled in the GCP project, Google silently drops `gmail.readonly` from the consent response — make sure both APIs are enabled before running the bootstrap.
 
@@ -114,8 +112,7 @@ Every new source requires changes in **four** places. Missing any one causes a s
 - **Etsy access token format** — `<user_id>.<random>`. We extract `user_id` by splitting on `.` so we don't need extra OAuth scopes to call `getMe`.
 - **Etsy `x-api-key` header** — must be `keystring:secret` (colon-separated), NOT just the keystring. Etsy enforced this Feb 9, 2026. Applies to all API calls (not the OAuth token endpoint). Computed as `ETSY_API_KEY = f"{ETSY_CLIENT_ID}:{ETSY_CLIENT_SECRET}"` in `config.py`. Both env vars required at runtime.
 - **Etsy status strings are title-cased** — the API returns `"Paid"`, `"Canceled"`, `"Completed"`, not lowercase. Always compare with `.lower()`. Active unshipped orders have `status="Paid"`; `status="open"` means unpaid/pending, not active.
-- **Anthropic `/api/oauth/usage` rate limit** — ~24h backoff if hit too fast. Minimum 300s. The daily briefing is well under, but never put it on a fast retry loop.
-- **Anthropic token endpoint needs a JSON body** — `console.anthropic.com/v1/oauth/token` 400s on `application/x-www-form-urlencoded`. Both the refresh (`anthropic_auth._refresh`) and the bootstrap code-exchange must POST a JSON body (`Content-Type: application/json`), matching `trickv/hass-claude-usage`. A stale access token can mask this for months since the refresh path isn't exercised until the token expires.
+- **Claude usage comes from Home Assistant, not Anthropic** — `claude_usage.py` reads the `claude_personal_*` / `claude_work_*` helpers with the long-lived token in `secrets/ha_token.txt`. Do not give the briefing its own Claude sign-in again: those expire and cannot renew unattended (dead on 2026-10-29 and 2026-12-08).
 - **Kanban's JSON has capitalised keys** — the Go `Card` struct has no json tags, so `GET /api/cards` returns `ID`, `Status`, … (PATCH bodies are lowercase: `{"status": "done"}`). There is no single-card GET; `actions.py` reads the list. Status slugs are unhyphenated (`inprogress`, `needsfeedback`, `done`).
 - **Meeting-prep skill has several copies** — `D:\Github\skills\meeting-prep` (template + packaged `.skill`), `~\.claude\skills\meeting-prep` (Claude Code), and the claude.ai-synced copy under `AppData\Roaming\Claude\local-agent-mode-sessions\skills-plugin\…` (a mirror: edits there are overwritten; change the uploaded skill instead). They had drifted apart by Nov 2026; whichever runs the briefs must carry the checkbox markup and done-list rules.
 - **Events feed must use the internal URL** — `temples.schmitzplex.com` sits behind Authelia, so the public `events.json` URL 302s to a login page and the section fails with `Expecting value: line 1 column 1 (char 0)`. The run command sets `EVENTS_URL=http://192.168.1.25:8087/events.json` (the `templesandhouses-web` nginx, no auth).

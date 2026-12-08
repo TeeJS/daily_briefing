@@ -10,7 +10,7 @@ Each morning at 6:00 AM Mountain Time, in this layout order. No LLM is involved:
 - **Meeting prep** — links to that day's meeting-prep briefs, which a separate overnight job writes. Hidden when there are none. Action items on a brief can be ticked off with the "Mark complete" button (see Setup → 6).
 - **Freshservice — unassigned** — tickets with no agent in the Titan Admins and SAP Basis Admins groups, created in the last 6 months. It mirrors the kanban board's Unassigned column.
 - **Etsy orders to ship** — unshipped paid receipts grouped as overdue, due within 3 days, and other, with ship-by dates.
-- **Claude usage** — the 5-hour session, 7-day (all models) and 7-day Sonnet limits, plus extra-usage dollars when that is enabled. Pulled from the undocumented OAuth endpoint Claude Code itself uses.
+- **Claude usage** — the 5-hour and 7-day limits for the Personal and Work accounts, read from Home Assistant. An account whose PC has not reported for 15 minutes shows its last update time.
 - **Codex usage** — the Codex (ChatGPT) rate-limit windows, labelled from the window lengths the endpoint returns (about 5 hours and weekly).
 - **News** — seven RSS-fed subsections, newest first and each capped, with no LLM curation:
   1. World
@@ -45,7 +45,7 @@ Each morning at 6:00 AM Mountain Time, in this layout order. No LLM is involved:
 │   ├── sources/                  # one module per data source
 │   │   ├── calendar.py
 │   │   ├── email.py              # (stub for now)
-│   │   ├── claude_usage.py       # (stub for now)
+│   │   ├── claude_usage.py       # Personal + Work, from Home Assistant
 │   │   ├── etsy.py               # (stub for now)
 │   │   └── news.py               # (stub for now)
 │   └── templates/
@@ -107,17 +107,9 @@ Both scopes are read-only. The briefing job has no send/modify authority on the 
     ghcr.io/teejs/daily_briefing:latest
   ```
 
-### 3. Anthropic OAuth (Claude usage section)
+### 3. Home Assistant token (Claude usage section)
 
-The undocumented `/api/oauth/usage` endpoint uses a PKCE flow against `claude.ai`. No app registration needed — we reuse the public client_id from the `trickv/hass-claude-usage` HA integration.
-
-```
-python scripts/bootstrap_anthropic_oauth.py
-```
-
-The script opens the authorize URL, you authorize in your browser, and the redirect lands at `console.anthropic.com` showing an authorization code. Paste it back into the script. Tokens are written to `secrets/anthropic_tokens.json` and refreshed silently thereafter.
-
-**Rate-limit warning**: the API backs off aggressively (~24h lockout for both the briefing AND `/usage` in Claude Code itself). Never poll faster than 300s. The daily briefing hits it once/morning — well under the limit.
+In Home Assistant: your name (bottom left) → **Security** → **Long-lived access tokens** → **Create token**. Save it as `ha_token.txt` in the secrets folder (`/mnt/user/appdata/daily_briefing/secrets/` on Unraid). The Personal and Work numbers come from the `claude_personal_*` / `claude_work_*` helpers, which `C:\Scripts\claude-usage.ps1` on each PC updates every 5 minutes. `HA_URL` defaults to `https://ha.schmitzplex.com`.
 
 ### 4. Etsy OAuth (outstanding orders section)
 

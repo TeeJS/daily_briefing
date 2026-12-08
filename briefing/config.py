@@ -67,18 +67,10 @@ GOOGLE_SCOPES = (
 GOOGLE_CLIENT_SECRET_FILE = SECRETS_DIR / "google_client_secret.json"
 GOOGLE_TOKENS_FILE = SECRETS_DIR / "google_tokens.json"
 
-# Anthropic OAuth — undocumented /api/oauth/usage endpoint.
-# Client ID is the one registered by the trickv/hass-claude-usage HA integration;
-# reusing it is fine for a personal job (see project_briefing_claude_usage memory).
-ANTHROPIC_OAUTH_CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
-ANTHROPIC_AUTHORIZE_URL = "https://claude.ai/oauth/authorize"
-ANTHROPIC_TOKEN_URL = "https://console.anthropic.com/v1/oauth/token"
-ANTHROPIC_REDIRECT_URI = "https://console.anthropic.com/oauth/code/callback"
-ANTHROPIC_OAUTH_SCOPES = "org:create_api_key user:profile user:inference"
-ANTHROPIC_API_BETA_HEADER = "oauth-2025-04-20"
-ANTHROPIC_USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
-ANTHROPIC_PROFILE_URL = "https://api.anthropic.com/api/oauth/profile"
-ANTHROPIC_TOKENS_FILE = SECRETS_DIR / "anthropic_tokens.json"
+# Home Assistant — source of the Claude usage numbers (Personal + Work).
+# The token is a long-lived access token from the Home Assistant profile page.
+HA_URL = os.environ.get("HA_URL", "https://ha.schmitzplex.com").rstrip("/")
+HA_TOKEN_FILE = SECRETS_DIR / "ha_token.txt"
 
 # Codex (ChatGPT) usage — the account-global rate-limit endpoint the Codex CLI's
 # /status calls. Auth is the Codex CLI login token. The briefing runs in a

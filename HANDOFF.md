@@ -16,7 +16,7 @@ What's done, what's next, and exactly what to do to get the briefing running. Ai
 |---|---|---|
 | 📅 Calendar | Full | Pulls from 6 included calendars; kids' calendars (`jonah@`, `noah@`) excluded |
 | 📧 Important emails | Full | Broad Gmail pre-filter (`gmail.readonly` scope, read-only) + LLM triage into Action today / FYI; starred bypasses filter |
-| 🤖 Claude usage | Full | Undocumented `/api/oauth/usage` endpoint |
+| 🤖 Claude usage | Full | Personal + Work, from Home Assistant helpers |
 | 📦 Etsy orders | Full | Unshipped paid receipts, bucketed by overdue / due-soon / other |
 | 📰 News v1 | Partial | 3 of 7 subsections live (World, US, LDS Newsroom). 4 sub-stubs: Utah/Springville, NWPX, ERP/SAP/Muka/Titan, AI |
 
@@ -67,15 +67,9 @@ mkdir local_secrets -ErrorAction SilentlyContinue
 8. `python scripts/bootstrap_google_oauth.py`
 9. Browser opens. "Google hasn't verified this app" → **Advanced → Go to … (unsafe)**. Tick **both** read-only permission checkboxes (no send/modify). `local_secrets/google_tokens.json` created.
 
-**3b. Anthropic (Claude usage)**
+**3b. Home Assistant token (Claude usage)**
 
-No app registration needed (uses public client_id).
-
-```powershell
-python scripts/bootstrap_anthropic_oauth.py
-```
-
-Browser opens claude.ai authorize page. After authorizing, redirect lands at console.anthropic.com showing an auth code. Paste it back. `local_secrets/anthropic_tokens.json` created.
+In Home Assistant: your name (bottom left) → **Security** → **Long-lived access tokens** → **Create token**. Save it as `ha_token.txt` in the secrets folder (`/mnt/user/appdata/daily_briefing/secrets/` on Unraid). The Personal and Work numbers come from the `claude_personal_*` / `claude_work_*` helpers, which `C:\Scripts\claude-usage.ps1` on each PC updates every 5 minutes. `HA_URL` defaults to `https://ha.schmitzplex.com`.
 
 **3c. Etsy (orders)**
 1. https://www.etsy.com/developers/your-apps — register an app. Note the **API Keystring** and a **Callback URL** (must be HTTPS; the page doesn't need to actually exist)
@@ -92,7 +86,7 @@ Browser opens claude.ai authorize page. After authorizing, redirect lands at con
 Copy these four files from `local_secrets/` on your desktop to `/mnt/user/appdata/daily_briefing/secrets/` on noraid:
 - `google_client_secret.json`
 - `google_tokens.json`
-- `anthropic_tokens.json`
+- `ha_token.txt`
 - `etsy_tokens.json`
 
 Use SMB / scp / Unraid Shares UI / whatever's convenient.
