@@ -218,26 +218,16 @@
         </tr>
         {% endif %}
       {%- endmacro %}
-      <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;">
-        {{ usage_row("5-hour session", claude_usage.session_pct, claude_usage.session_resets) }}
-        {{ usage_row("7 days (all)", claude_usage.week_pct, claude_usage.week_resets) }}
-        {{ usage_row("7 days (Sonnet)", claude_usage.week_sonnet_pct, claude_usage.week_sonnet_resets) }}
-        {% if claude_usage.extra_enabled %}
-          <tr>
-            <td style="padding:4px 8px 4px 0;vertical-align:top;color:var(--fg-2);font-size:13px;">Extra usage</td>
-            <td style="padding:4px 8px 4px 0;vertical-align:top;font-size:14px;font-weight:600;text-align:right;color:var(--fg);">
-              {% if claude_usage.extra_pct is not none %}{{ "%.0f"|format(claude_usage.extra_pct) }}%{% else %}—{% endif %}
-            </td>
-          </tr>
-          {% if claude_usage.extra_used_dollars is not none and claude_usage.extra_limit_dollars is not none %}
-          <tr>
-            <td colspan="2" style="padding:0 0 4px;font-size:11px;color:var(--fg-4);">
-              ${{ "%.2f"|format(claude_usage.extra_used_dollars) }} of ${{ "%.2f"|format(claude_usage.extra_limit_dollars) }}
-            </td>
-          </tr>
-          {% endif %}
+      {% for acct in claude_usage.accounts %}
+        <div style="padding:{% if not loop.first %}12px{% else %}0{% endif %} 0 2px;font-size:14px;font-weight:600;color:var(--fg);">{{ acct.label }}</div>
+        {% if acct.stale_since %}
+          <div style="padding:0 0 2px;font-size:11px;color:var(--warn);">last update {{ acct.stale_since }}</div>
         {% endif %}
-      </table>
+        <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;">
+          {{ usage_row("5-hour session", acct.session_pct, acct.session_resets) }}
+          {{ usage_row("7 days", acct.week_pct, acct.week_resets) }}
+        </table>
+      {% endfor %}
     {% elif claude_usage.status == "error" %}
       <div style="padding:8px 0;color:var(--error);font-size:13px;">Claude usage fetch failed: {{ claude_usage.error }}</div>
     {% else %}
